@@ -31,6 +31,23 @@ def _luhn_valid(number: str) -> bool:
     return total % 10 == 0
 
 
+def _valid_ssn(number: str) -> bool:
+    """Return True if *number* is a structurally possible US SSN.
+
+    The SSA never issues an area (first three digits) of 000 or 666, a group
+    (middle two) of 00, or a serial (last four) of 0000. A real SSN clears all
+    three, so rejecting a match that does not never drops a genuine SSN, the
+    same guarantee the Luhn check gives for cards. Without it the SSN rule masks
+    any 9-digit group in the shape, so a padded order number ending 0000 or a
+    code starting 000 was redacted as [SSN]. Separators are ignored.
+    """
+    digits = re.sub(r"\D", "", number)
+    if len(digits) != 9:
+        return False
+    area, group, serial = digits[:3], digits[3:5], digits[5:]
+    return area not in {"000", "666"} and group != "00" and serial != "0000"
+
+
 class PIIRedactor(BaseValidator):
     """Detects and masks personally identifiable information."""
 
@@ -63,6 +80,7 @@ class PIIRedactor(BaseValidator):
     # is kept out of both the redaction and the detect() findings.
     CONFIRMERS: dict[str, Callable[[str], bool]] = {
         "CREDIT_CARD": _luhn_valid,
+        "SSN": _valid_ssn,
     }
 
     def __init__(self, patterns: dict[str, str] | None = None, mask_char: str = "[{label}]"):

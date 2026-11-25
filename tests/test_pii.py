@@ -121,6 +121,25 @@ class TestPIIRedactor:
         assert redactor.validate(text) == text
         assert not any(d["type"] == "CREDIT_CARD" for d in redactor.detect(text))
 
+    @pytest.mark.parametrize(
+        "number",
+        ["000-12-3456", "666-45-6789", "123-00-6789", "123-45-0000", "523450000"],
+    )
+    def test_structurally_invalid_ssn_is_not_redacted(self, redactor, number):
+        # These clear the regex shape but the SSA never issues an area of 000 or
+        # 666, a group of 00, or a serial of 0000, so each is a 9-digit value
+        # that only looks like an SSN (a padded order number, a product code)
+        # and must survive instead of being masked as [SSN].
+        text = f"reference {number} on file"
+        assert redactor.validate(text) == text
+        assert not any(d["type"] == "SSN" for d in redactor.detect(text))
+
+    @pytest.mark.parametrize("number", ["123-45-6789", "001-01-0001", "772-23-1234"])
+    def test_structurally_valid_ssn_is_still_redacted(self, redactor, number):
+        # Widening the confirmation must not drop a real SSN: any number that
+        # clears the area/group/serial rules still masks.
+        assert redactor.validate(f"ssn {number} here") == "ssn [SSN] here"
+
     def test_overlapping_matches_collapse_to_leftmost_longest(self):
         # Two custom rules that both match the same digits: the longer span
         # should win and the shorter overlapping ones should be dropped, so a
