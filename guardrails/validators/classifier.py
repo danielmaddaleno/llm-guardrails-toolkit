@@ -71,6 +71,13 @@ class ClassifierValidator(BaseValidator):
     def validate(self, text: str) -> str:
         result = self.score_fn(text)
         if inspect.isawaitable(result):
+            # Calling an async score_fn already produced a coroutine. Dropping it
+            # here leaves it for the collector, which flags it as "coroutine was
+            # never awaited" from an unrelated stack frame, and under -W error
+            # that warning replaces the TypeError below. Close it so the guard
+            # cleans up the coroutine it created instead of leaking it.
+            if inspect.iscoroutine(result):
+                result.close()
             raise TypeError(
                 f"{self.name} has an async score_fn; run it through the async pipeline "
                 "(validate_input_async / validate_output_async) so the score can be awaited."

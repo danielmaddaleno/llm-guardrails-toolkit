@@ -1,6 +1,7 @@
 """Tests for the model-based ClassifierValidator."""
 
 import asyncio
+import inspect
 
 import pytest
 
@@ -82,8 +83,10 @@ class TestSyncScoring:
         guard = ClassifierValidator(score_fn=scorer)
         with pytest.raises(TypeError, match="async"):
             guard.validate("hello")
-        for coro in made:
-            coro.close()  # the guard rejected it unawaited; close it so the loop is clean
+        # The guard created the coroutine, so it has to close it; otherwise the
+        # collector reports it as never awaited. State is CORO_CLOSED, not the
+        # CORO_CREATED an untouched coroutine would still be in.
+        assert inspect.getcoroutinestate(made[0]) == "CORO_CLOSED"
 
 
 class TestAsyncScoring:
