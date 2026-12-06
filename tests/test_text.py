@@ -12,6 +12,12 @@ PREVIOUSLY_LISTED = [0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD]
 # between two letters and break a literal keyword match.
 PREVIOUSLY_MISSED = [0x200E, 0x200F, 0x061C, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2069]
 
+# Invisible code points that render at zero width but are not category Cf, so
+# the Cf-category rule kept them: a variation selector (Mn), the combining
+# grapheme joiner (Mn), and a Hangul filler (Lo). Same wedging trick, a
+# category the earlier fold did not reach.
+NON_CF_INVISIBLE = [0xFE0F, 0x180B, 0xE0100, 0x034F, 0x115F, 0x3164, 0xFFA0]
+
 
 class TestNormalizeForMatching:
     def test_plain_text_is_unchanged(self):
@@ -27,6 +33,18 @@ class TestNormalizeForMatching:
         # These are the gap the Cf-category rule closes: the old table left
         # them in, so a wedged keyword read as clean.
         assert normalize_for_matching("raci" + chr(cp) + "st") == "racist"
+
+    @pytest.mark.parametrize("cp", NON_CF_INVISIBLE)
+    def test_non_cf_invisible_chars_are_stripped(self, cp):
+        # The Cf-category rule still kept these: they are invisible but live in
+        # Mn (variation selectors, the grapheme joiner) or Lo (Hangul fillers).
+        assert normalize_for_matching("raci" + chr(cp) + "st") == "racist"
+
+    def test_legitimate_combining_accent_is_kept(self):
+        # 0x034F is dropped, but it sits in the combining-marks block next to
+        # real diacritics; folding must not strip those and corrupt the text.
+        accented = "e" + chr(0x0301)  # e + combining acute
+        assert normalize_for_matching(accented) == accented
 
     def test_fullwidth_letters_fold_to_ascii(self):
         fullwidth = "".join(chr(ord(c) - 0x21 + 0xFF01) for c in "racist")
