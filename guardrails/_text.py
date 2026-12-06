@@ -5,41 +5,50 @@ from __future__ import annotations
 import unicodedata
 
 
-def strip_format_chars(text: str) -> tuple[str, list[int]]:
-    """Drop Unicode Format (Cf) characters, keeping a map back to the original.
+def normalize_with_map(text: str) -> tuple[str, list[int]]:
+    """Fold obfuscation tricks away, keeping a map back to the original text.
 
-    The Cf category is exactly the set of zero-width and bidirectional control
-    codes an attacker wedges inside a value (a zero-width space in "ig...nore",
-    a left-to-right mark between two digits of a card number) to slip it past a
-    literal regex while the text still reads normally to a human.
+    Two folds, both aimed at an attacker who hides a value from a literal match
+    while it still reads normally to a human:
 
-    Returns the text with those characters removed and a list whose i-th entry
-    is the index in *text* of the i-th surviving character. A detector that
-    needs spans in the original string, as the PII redactor does when it masks
-    in place, runs its regex on the cleaned text and maps each match back
-    through this list, so a value split by an invisible character is still
-    found and masked over its original span.
+    * Unicode Format (Cf) characters -- the zero-width and bidirectional control
+      codes wedged inside a value (a zero-width space in "ig...nore", a
+      left-to-right mark between two digits of a card) -- are dropped.
+    * Every surviving character is folded with NFKC, so a compatibility form
+      (a fullwidth Latin letter, a fullwidth "@") collapses to the ASCII the
+      patterns are written against.
+
+    Returns the folded text and a list whose i-th entry is the index in *text*
+    of the character the i-th folded character came from. NFKC is applied one
+    character at a time so each folded character keeps a single source index: a
+    detector that masks in place, as the PII redactor does, runs its regex on
+    the folded text and maps each match span back through this list, so a value
+    split by an invisible character or written in fullwidth digits is still
+    masked over its original span.
     """
-    cleaned: list[str] = []
+    folded: list[str] = []
     index_map: list[int] = []
     for index, ch in enumerate(text):
+        # ASCII is NFKC-stable and never a Format character, so the common path
+        # skips both table lookups. This runs per character on every request.
+        if ch.isascii():
+            folded.append(ch)
+            index_map.append(index)
+            continue
         if unicodedata.category(ch) == "Cf":
             continue
-        cleaned.append(ch)
-        index_map.append(index)
-    return "".join(cleaned), index_map
+        for sub in unicodedata.normalize("NFKC", ch):
+            folded.append(sub)
+            index_map.append(index)
+    return "".join(folded), index_map
 
 
 def normalize_for_matching(text: str) -> str:
     """Fold obfuscation tricks away before a detector matches against text.
 
-    Drops every Unicode Format (Cf) character (see :func:`strip_format_chars`)
-    so a wedged zero-width or bidi mark cannot break a literal match, then
-    applies NFKC so compatibility forms such as fullwidth Latin letters
-    collapse to their ASCII equivalents. Used for detection only; the pipeline
-    still passes the original text on unchanged. The index map is not needed
-    here (the result is matched as a whole, not mapped back to spans), so it is
-    discarded.
+    Applies the same fold as :func:`normalize_with_map` (drop Cf characters,
+    then NFKC), for detectors that match the whole string and never map a
+    result back to a span. They have no use for the index map, so it is
+    dropped here; the original text is still passed on unchanged.
     """
-    stripped, _ = strip_format_chars(text)
-    return unicodedata.normalize("NFKC", stripped)
+    return normalize_with_map(text)[0]

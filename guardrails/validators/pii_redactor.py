@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from guardrails._text import strip_format_chars
+from guardrails._text import normalize_with_map
 from guardrails.pipeline import BaseValidator
 
 
@@ -118,13 +118,15 @@ class PIIRedactor(BaseValidator):
         leftmost-longest rule and returned sorted by position, which keeps the
         result usable both for masking and for building an audit log.
         """
-        # Match against a copy with the zero-width and bidi characters removed,
-        # the same obfuscation the injection and toxicity detectors fold away,
-        # so a card or SSN split by an invisible character is still found. The
-        # index map carries each match back to its span in the original text,
-        # which validate() masks, so the invisible characters wedged inside a
-        # value are masked along with it rather than left behind.
-        cleaned, orig_pos = strip_format_chars(text)
+        # Match against a folded copy, the same fold the injection, toxicity,
+        # and secrets detectors apply: invisible characters dropped and NFKC
+        # over the rest. Scanning the raw text missed a value split by a
+        # zero-width character and, because the patterns are literal, an email
+        # written with a fullwidth "@" or a fullwidth local part. The index map
+        # carries each match back to its span in the original text, which
+        # validate() masks, so the obfuscating characters are masked with the
+        # value rather than left behind.
+        cleaned, orig_pos = normalize_with_map(text)
         candidates: list[dict] = []
         for label, pattern in self.patterns.items():
             confirm = self.CONFIRMERS.get(label)

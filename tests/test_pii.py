@@ -222,3 +222,43 @@ class TestEmailScanCost:
             assert redactor.validate(f"write to {address} today") == "write to [EMAIL] today"
         for not_an_email in ("a@b", "@example.com", "user@localhost"):
             assert redactor.validate(not_an_email) == not_an_email
+
+
+class TestFullwidthEvasion:
+    """Compatibility look-alikes must not hide PII from the mask.
+
+    The injection, toxicity, and secrets detectors fold NFKC before matching;
+    the redactor used to only strip invisible characters, so an email written
+    with a fullwidth "@" (or an entirely fullwidth local part) read as an email
+    to a human but slipped past the literal "@" the pattern looks for.
+    """
+
+    @staticmethod
+    def _fullwidth(s: str) -> str:
+        # ASCII "!".."~" map onto the Halfwidth and Fullwidth Forms block at a
+        # fixed 0xFEE0 offset; anything outside that range (a space) is left be.
+        return "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in s)
+
+    def test_fullwidth_at_sign_in_an_email_is_redacted(self, redactor):
+        result = redactor.validate("mail john.doe" + chr(0xFF20) + "example.com now")
+        assert result == "mail [EMAIL] now"
+
+    def test_fully_fullwidth_email_is_redacted(self, redactor):
+        email = self._fullwidth("john.doe@example.com")
+        assert email != "john.doe@example.com"
+        result = redactor.validate(f"mail {email} now")
+        assert result == "mail [EMAIL] now"
+        # the whole fullwidth span is masked, not just an ASCII part of it
+        assert chr(0xFF20) not in result
+
+    def test_fullwidth_span_is_masked_without_leaving_look_alikes(self, redactor):
+        # Mapping each match back to its original span has to cover every
+        # fullwidth code point, so none survives next to the mask.
+        email = self._fullwidth("a@b.co")
+        assert redactor.validate(f"to {email}!") == "to [EMAIL]!"
+
+    def test_plain_fullwidth_text_is_left_in_place(self, redactor):
+        # Folding is for detection only: text with no PII comes back verbatim,
+        # fullwidth characters and all.
+        text = self._fullwidth("hello world")
+        assert redactor.validate(text) == text
