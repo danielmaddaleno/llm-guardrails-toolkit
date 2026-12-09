@@ -1,5 +1,8 @@
 """Unit tests for the secrets / credential detector."""
 
+import base64
+import json
+
 import pytest
 
 from guardrails.pipeline import GuardrailViolation
@@ -9,6 +12,18 @@ from guardrails.validators.secrets import SecretsDetector
 @pytest.fixture
 def detector():
     return SecretsDetector()
+
+
+def _b64url(obj):
+    raw = json.dumps(obj, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _make_jwt(header=None, payload=None):
+    header = header if header is not None else {"alg": "HS256", "typ": "JWT"}
+    payload = payload if payload is not None else {"sub": "1234567890", "name": "John Doe"}
+    signature = "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+    return f"{_b64url(header)}.{_b64url(payload)}.{signature}"
 
 
 class TestSecretsDetector:
@@ -96,3 +111,47 @@ class TestSecretsDetector:
             SecretsDetector(threshold=0)
         with pytest.raises(ValueError):
             SecretsDetector(threshold=-1)
+
+    def test_flags_jwt_bearer_token(self, detector):
+        # A JWT sitting in an Authorization header is the common way a session
+        # credential rides along in text a model later echoes back.
+        text = f"Authorization: Bearer {_make_jwt()}"
+        assert "jwt" in detector.detect(text)
+
+    def test_jwt_validate_blocks_without_echoing_the_token(self, detector):
+        token = _make_jwt()
+        with pytest.raises(GuardrailViolation) as exc:
+            detector.validate(f"here is the session token {token}")
+        assert token not in str(exc.value)
+        assert "jwt" in str(exc.value)
+
+    def test_dotted_base64_that_is_not_a_jwt_is_not_flagged(self, detector):
+        # Three dotted base64url runs opening with "eyJ" fit the shape, but the
+        # header does not decode to a JSON object with an "alg" field, so the
+        # confirmer drops it instead of masking arbitrary data as a token.
+        assert "jwt" not in detector.detect("eyJxxxx.payloadpart.signaturepart")
+
+    def test_jwt_with_non_json_header_is_not_flagged(self, detector):
+        # "eyJ" is only the start of base64url JSON; a segment that base64url
+        # decodes to bytes that are not JSON must not count as a token.
+        fake = "eyJab.cdefg.hijkl"
+        assert "jwt" not in detector.detect(f"value {fake}")
+
+    def test_invalid_jwt_lookalike_does_not_mask_a_real_one(self, detector):
+        # The first eyJ-shaped run fails the confirmer; a real token later in
+        # the text must still be found, so the check runs over every match.
+        text = f"decoy eyJnope.aaaa.bbbb then {_make_jwt()}"
+        assert "jwt" in detector.detect(text)
+
+    def test_jwt_alg_none_header_is_flagged(self, detector):
+        # An unsigned token still carries an "alg" claim ("none"), so it is a
+        # credential-shaped value worth catching even with an empty signature.
+        token = _make_jwt(header={"alg": "none"}) + "x"
+        assert "jwt" in detector.detect(f"token {token}")
+
+    def test_zero_width_char_inside_jwt_is_still_detected(self, detector):
+        # The same invisible-character fold that protects the prefixed patterns
+        # also lets a split JWT header through to the confirmer.
+        token = _make_jwt()
+        evaded = token[:6] + "\u200b" + token[6:]
+        assert "jwt" in detector.detect(f"Bearer {evaded}")

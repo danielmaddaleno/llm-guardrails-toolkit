@@ -2,10 +2,34 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import re
+from typing import Any, Callable
 
 from guardrails._text import normalize_for_matching
 from guardrails.pipeline import BaseValidator, GuardrailViolation
+
+
+def _valid_jwt(token: str) -> bool:
+    """Return True if *token* is a compact JWS whose header decodes to JSON.
+
+    The jwt pattern matches any three dotted base64url runs that open with the
+    "eyJ" a JSON header encodes to, which also fits unrelated dotted base64. A
+    genuine token carries a JOSE header, so its first segment base64url-decodes
+    to a JSON object with an "alg" field (JWS requires it). Checking that drops
+    look-alikes the regex alone would mask, the same way the Luhn and SSN checks
+    drop numbers that only look like a card or an SSN. The header is read, not
+    verified, so an attacker can still forge one, but forging it costs nothing
+    and the point here is to catch a real credential before a model echoes it.
+    """
+    header = token.split(".", 1)[0]
+    try:
+        decoded = base64.urlsafe_b64decode(header + "=" * (-len(header) % 4))
+        claims: Any = json.loads(decoded)
+    except (ValueError, TypeError):
+        return False
+    return isinstance(claims, dict) and "alg" in claims
 
 
 class SecretsDetector(BaseValidator):
@@ -15,9 +39,9 @@ class SecretsDetector(BaseValidator):
     a key in its context can echo it straight back to a user. This guard targets
     structured, prefixed secrets (AWS keys, classic and fine-grained GitHub
     tokens, Slack tokens, Google/OpenAI/Anthropic API keys, PEM private keys)
-    rather than high-entropy heuristics, which keeps false positives low at the
-    cost of missing unprefixed or custom tokens. Pair it with a real scanner
-    (detect-secrets, TruffleHog) for anything critical.
+    and JWT bearer tokens rather than high-entropy heuristics, which keeps false
+    positives low at the cost of missing unprefixed or custom tokens. Pair it
+    with a real scanner (detect-secrets, TruffleHog) for anything critical.
 
     The matched value is never echoed back in the violation message, so the
     guard does not turn into a second place the secret leaks.
@@ -39,6 +63,18 @@ class SecretsDetector(BaseValidator):
         "anthropic_api_key": r"\bsk-ant-[A-Za-z0-9_-]{20,}\b",
         "openai_api_key": r"\bsk-(?!ant-)(?:proj-)?[A-Za-z0-9_-]{20,}\b",
         "private_key": r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----",
+        # Three dotted base64url segments opening with the "eyJ" a JSON header
+        # encodes to. The shape also matches unrelated dotted base64, so the
+        # jwt confirmer below decodes the header to tell a real token apart.
+        "jwt": r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+",
+    }
+
+    # Optional per-pattern validity checks run against each raw regex match, the
+    # way PIIRedactor confirms a card with Luhn. A name with no entry is always
+    # accepted; a confirm returning False drops that match. Extra patterns a
+    # caller passes have no confirmer and so are taken on the regex alone.
+    CONFIRMERS: dict[str, Callable[[str], bool]] = {
+        "jwt": _valid_jwt,
     }
 
     def __init__(
@@ -72,6 +108,16 @@ class SecretsDetector(BaseValidator):
         key, or a fullwidth look-alike of its prefix, broke every pattern and
         the key passed straight through, which is exactly the key echo this
         guard exists to stop.
+
+        A pattern with a confirmer (``jwt``) counts only when some match clears
+        it, so an invalid look-alike early in the text does not mask a real
+        token later on.
         """
         normalized = normalize_for_matching(text)
-        return [name for name, pattern in self._compiled.items() if pattern.search(normalized)]
+        return [name for name, pattern in self._compiled.items() if self._present(name, pattern, normalized)]
+
+    def _present(self, name: str, pattern: re.Pattern, normalized: str) -> bool:
+        confirm = self.CONFIRMERS.get(name)
+        if confirm is None:
+            return pattern.search(normalized) is not None
+        return any(confirm(match.group()) for match in pattern.finditer(normalized))
