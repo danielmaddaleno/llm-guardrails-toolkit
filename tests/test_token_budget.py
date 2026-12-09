@@ -57,3 +57,22 @@ class TestTokenBudgetEstimate:
         budget = TokenBudget(chars_per_token=4.0)
         assert budget.estimate_tokens("a") == 1
         assert budget.estimate_tokens("a" * 5) == 2
+
+    def test_non_ascii_counts_at_least_one_token_each(self):
+        # A non-ASCII code point is multiple UTF-8 bytes and rarely tokenizes to
+        # fewer than one token, so the chars_per_token divide must not apply to
+        # it. Each counts as at least one token whatever chars_per_token is.
+        # The fixtures are built from code points so the source stays ASCII.
+        han = "".join(chr(c) for c in (0x4E2D, 0x6587, 0x5B57, 0x7B26))
+        budget = TokenBudget(chars_per_token=4.0)
+        assert budget.estimate_tokens(han) == 4
+        # ASCII in the same string still counts at the character rate.
+        assert budget.estimate_tokens("hi " + han[:2]) == budget.estimate_tokens("hi ") + 2
+
+    def test_dense_script_is_not_undercounted_past_the_budget(self):
+        # Under a flat chars_per_token divide, 40 CJK characters estimate to 10
+        # tokens and clear a 12-token budget, though a real tokenizer scores them
+        # far higher. Counting each as a token blocks them as it should.
+        budget = TokenBudget(max_tokens=12, chars_per_token=4.0)
+        with pytest.raises(GuardrailViolation):
+            budget.validate(chr(0x8BED) * 40)

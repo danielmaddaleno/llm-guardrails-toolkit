@@ -35,8 +35,14 @@ class TokenBudget(BaseValidator):
     def estimate_tokens(self, text: str) -> int:
         """Estimate token count from character length.
 
-        Rounds up so the estimate stays conservative: since this drives a
-        hard budget limit, truncating down could let text that is really
-        over budget slip through on a fractional boundary.
+        ASCII averages about ``chars_per_token`` characters per token, but a
+        byte-pair tokenizer runs on UTF-8 bytes, so a non-ASCII code point of
+        two to four bytes seldom merges below a token of its own. Dividing
+        those by ``chars_per_token`` undercounts CJK or emoji text several
+        times over and lets it past a limit meant to hold, so count each
+        non-ASCII code point as at least one token. The total still rounds up,
+        keeping the estimate above the true count.
         """
-        return math.ceil(len(text) / self.chars_per_token)
+        ascii_chars = sum(1 for ch in text if ch.isascii())
+        non_ascii_chars = len(text) - ascii_chars
+        return math.ceil(ascii_chars / self.chars_per_token) + non_ascii_chars
