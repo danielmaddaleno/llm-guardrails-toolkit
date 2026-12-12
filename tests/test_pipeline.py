@@ -228,6 +228,33 @@ class TestPipelineSizeCap:
             GuardrailsPipeline(max_chars=0)
 
 
+class TestGuardrailViolationSeverity:
+    def test_known_severities_are_accepted(self):
+        assert GuardrailViolation("v", "m", severity="block").is_blocking is True
+        assert GuardrailViolation("v", "m", severity="warn").is_blocking is False
+
+    def test_default_severity_blocks(self):
+        assert GuardrailViolation("v", "m").is_blocking is True
+
+    @pytest.mark.parametrize("bad", ["blocked", "BLOCK", "critical", ""])
+    def test_unknown_severity_is_rejected_at_construction(self, bad):
+        with pytest.raises(ValueError, match="severity must be one of"):
+            GuardrailViolation("v", "m", severity=bad)
+
+    def test_a_typo_cannot_wave_a_block_through_the_pipeline(self):
+        # A misspelled block severity used to build a violation that is_safe and
+        # the run loop both read as a non-block, so the guarded text passed. It
+        # now fails where the violation is raised instead of degrading to a
+        # silent pass.
+        class TypoGuard(BaseValidator):
+            def validate(self, text: str) -> str:
+                raise GuardrailViolation(self.name, "meant to block", severity="blcok")
+
+        pipe = GuardrailsPipeline(input_guards=[TypoGuard()])
+        with pytest.raises(ValueError, match="severity must be one of"):
+            pipe.validate_input("dangerous")
+
+
 class TestThresholdGuard:
     def test_valid_threshold_is_returned_unchanged(self):
         assert BaseValidator._require_min_threshold(1) == 1

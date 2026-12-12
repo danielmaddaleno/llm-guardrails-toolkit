@@ -8,6 +8,17 @@ from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
+# The severity vocabulary, defined once. A "block" violation aborts a pipeline
+# run and marks a ValidationResult unsafe; a "warn" is advisory and passes
+# through. Both the run loop and ValidationResult.is_safe decide "does this
+# stop the pipeline?" by comparing against "block", so a violation raised with
+# any other string read as a non-block in both places and waved the text
+# through. GuardrailViolation rejects anything outside this set, so a typo
+# fails at the raise site rather than turning a guardrail into a silent pass.
+SEVERITY_BLOCK = "block"
+SEVERITY_WARN = "warn"
+SEVERITIES = (SEVERITY_BLOCK, SEVERITY_WARN)
+
 
 class BaseValidator(ABC):
     """Base class for all input/output validators."""
@@ -59,11 +70,18 @@ class BaseValidator(ABC):
 class GuardrailViolation(Exception):
     """Raised when a guardrail is triggered."""
 
-    def __init__(self, validator: str, message: str, severity: str = "block"):
+    def __init__(self, validator: str, message: str, severity: str = SEVERITY_BLOCK):
+        if severity not in SEVERITIES:
+            raise ValueError(f"severity must be one of {sorted(SEVERITIES)}, got {severity!r}")
         self.validator = validator
         self.message = message
         self.severity = severity
         super().__init__(f"[{validator}] {message}")
+
+    @property
+    def is_blocking(self) -> bool:
+        """Whether this violation aborts a run and marks a result unsafe."""
+        return self.severity == SEVERITY_BLOCK
 
 
 @dataclass
@@ -77,7 +95,7 @@ class ValidationResult:
 
     @property
     def is_safe(self) -> bool:
-        return not any(v.severity == "block" for v in self.violations)
+        return not any(v.is_blocking for v in self.violations)
 
 
 class GuardrailsPipeline:
@@ -155,7 +173,7 @@ class GuardrailsPipeline:
         the run, so log it and re-raise. Both run loops defer to this so the
         sync and async paths cannot drift on which severities stop a pipeline.
         """
-        if violation.severity != "block":
+        if not violation.is_blocking:
             logger.info("[%s] %s advisory: %s", stage, validator_name, violation.message)
             return
         logger.warning("[%s] %s triggered", stage, validator_name)

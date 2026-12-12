@@ -5,9 +5,7 @@ from __future__ import annotations
 import re
 
 from guardrails._text import normalize_for_matching
-from guardrails.pipeline import BaseValidator, GuardrailViolation
-
-_SEVERITIES = ("block", "warn")
+from guardrails.pipeline import SEVERITIES, BaseValidator, GuardrailViolation
 
 # Lightweight keyword categories. A pattern needs a request for the content or a
 # statement of intent. Matching the topic word on its own blocks crisis lines
@@ -57,8 +55,8 @@ class ToxicityDetector(BaseValidator):
         threshold: int = 1,
         severity: str = "block",
     ):
-        if severity not in _SEVERITIES:
-            raise ValueError(f"severity must be one of {sorted(_SEVERITIES)}, got {severity!r}")
+        if severity not in SEVERITIES:
+            raise ValueError(f"severity must be one of {sorted(SEVERITIES)}, got {severity!r}")
         self.severity = severity
         self.categories = categories or _DEFAULT_CATEGORIES
         self.threshold = self._require_min_threshold(threshold)

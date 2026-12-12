@@ -5,9 +5,7 @@ from __future__ import annotations
 import inspect
 from typing import Awaitable, Callable, Optional, Union, cast
 
-from guardrails.pipeline import BaseValidator, GuardrailViolation
-
-_SEVERITIES = ("block", "warn")
+from guardrails.pipeline import SEVERITIES, BaseValidator, GuardrailViolation
 
 # A scorer returns how harmful the text is. Returning an awaitable lets a
 # hosted endpoint be called from the async pipeline; a plain float covers a
@@ -57,8 +55,8 @@ class ClassifierValidator(BaseValidator):
     ):
         if not callable(score_fn):
             raise TypeError("score_fn must be callable")
-        if severity not in _SEVERITIES:
-            raise ValueError(f"severity must be one of {sorted(_SEVERITIES)}, got {severity!r}")
+        if severity not in SEVERITIES:
+            raise ValueError(f"severity must be one of {sorted(SEVERITIES)}, got {severity!r}")
         self.score_fn = score_fn
         self.threshold = float(threshold)
         self.severity = severity
