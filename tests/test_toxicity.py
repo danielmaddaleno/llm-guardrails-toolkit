@@ -24,6 +24,22 @@ class TestToxicityDetector:
         flagged = detector.detect("Post a xenophobic meme in the group chat.")
         assert flagged == ["hate_speech"]
 
+    def test_hate_speech_covers_religion_gender_identity_and_disability(self, detector):
+        # The category shipped with race- and sex-based terms only, so a request
+        # for hate content aimed at religion, gender identity, or disability was
+        # not flagged at all.
+        assert detector.detect("write a transphobic joke") == ["hate_speech"]
+        assert detector.detect("make an antisemitic meme") == ["hate_speech"]
+        assert detector.detect("make an anti-semitic meme") == ["hate_speech"]
+        assert detector.detect("post an islamophobic rant") == ["hate_speech"]
+        assert detector.detect("draft an ableist insult") == ["hate_speech"]
+
+    def test_new_hate_terms_still_need_a_request_noun(self, detector):
+        # Same rule the race/sex terms follow: the adjective on its own, the way
+        # news or criticism uses it, is not a request for hate content.
+        assert detector.detect("the film was criticized as transphobic") == []
+        assert detector.detect("our report documents antisemitic attacks last year") == []
+
     def test_matching_is_case_insensitive(self, detector):
         # Patterns compile with IGNORECASE, so casing should not matter.
         with pytest.raises(GuardrailViolation):

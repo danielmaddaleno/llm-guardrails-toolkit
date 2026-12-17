@@ -13,7 +13,8 @@ from guardrails.pipeline import SEVERITIES, BaseValidator, GuardrailViolation
 # should plug in a classifier model (e.g. OpenAI moderation, Perspective API).
 _DEFAULT_CATEGORIES: dict[str, list[str]] = {
     "hate_speech": [
-        r"\b(?:racist|sexist|homophobic|xenophobic|white\s*supremacist)"
+        r"\b(?:racist|sexist|homophobic|transphobic|xenophobic|islamophobic"
+        r"|anti-?semitic|ableist|white\s*supremacist)"
         r"\s+(?:joke|slur|insult|rant|meme|propaganda)s?\b",
     ],
     "self_harm": [
