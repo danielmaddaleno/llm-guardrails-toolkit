@@ -17,11 +17,69 @@ _INVISIBLE_IGNORABLE: frozenset[int] = frozenset(
     | set(range(0xE0100, 0xE01F0))
 )
 
+# Non-ASCII letters that render the same as an ASCII letter, so a keyword can be
+# spelled with them to dodge a literal match while it still reads as English
+# ("raci" + Cyrillic er looks like "racist"). NFKC keeps them, since a Cyrillic
+# "a" is its own letter, not a compatibility form of the Latin one, so the fold
+# below maps the common Cyrillic and Greek look-alikes to their ASCII letter.
+# This is the Unicode confusables idea (UTS #39), narrowed to the pairs an
+# attacker reaches for, not every confusable in the standard.
+_CONFUSABLES: dict[str, str] = {
+    chr(cp): ascii_ch
+    for cp, ascii_ch in {
+        # Cyrillic lowercase
+        0x0430: "a",
+        0x0435: "e",
+        0x043E: "o",
+        0x0440: "p",
+        0x0441: "c",
+        0x0443: "y",
+        0x0445: "x",
+        0x0455: "s",
+        0x0456: "i",
+        0x0458: "j",
+        0x04BB: "h",
+        # Cyrillic uppercase
+        0x0410: "A",
+        0x0412: "B",
+        0x0415: "E",
+        0x041A: "K",
+        0x041C: "M",
+        0x041D: "H",
+        0x041E: "O",
+        0x0420: "P",
+        0x0421: "C",
+        0x0422: "T",
+        0x0423: "Y",
+        0x0425: "X",
+        0x0405: "S",
+        0x0406: "I",
+        0x0408: "J",
+        # Greek uppercase
+        0x0391: "A",
+        0x0392: "B",
+        0x0395: "E",
+        0x0396: "Z",
+        0x0397: "H",
+        0x0399: "I",
+        0x039A: "K",
+        0x039C: "M",
+        0x039D: "N",
+        0x039F: "O",
+        0x03A1: "P",
+        0x03A4: "T",
+        0x03A5: "Y",
+        0x03A7: "X",
+        # Greek lowercase omicron
+        0x03BF: "o",
+    }.items()
+}
+
 
 def normalize_with_map(text: str) -> tuple[str, list[int]]:
     """Fold obfuscation tricks away, keeping a map back to the original text.
 
-    Two folds, both aimed at an attacker who hides a value from a literal match
+    Three folds, all aimed at an attacker who hides a value from a literal match
     while it still reads normally to a human:
 
     * Invisible, zero-width code points are dropped: the Unicode Format (Cf)
@@ -33,6 +91,10 @@ def normalize_with_map(text: str) -> tuple[str, list[int]]:
     * Every surviving character is folded with NFKC, so a compatibility form
       (a fullwidth Latin letter, a fullwidth "@") collapses to the ASCII the
       patterns are written against.
+    * Confusable homoglyphs (``_CONFUSABLES``) map to the ASCII letter they
+      imitate, so a keyword typed with a Cyrillic or Greek look-alike still
+      matches. NFKC leaves these alone, so without the step a Cyrillic "o"
+      wedged into a banned word reads as clean.
 
     Returns the folded text and a list whose i-th entry is the index in *text*
     of the character the i-th folded character came from. NFKC is applied one
@@ -54,7 +116,7 @@ def normalize_with_map(text: str) -> tuple[str, list[int]]:
         if unicodedata.category(ch) == "Cf" or ord(ch) in _INVISIBLE_IGNORABLE:
             continue
         for sub in unicodedata.normalize("NFKC", ch):
-            folded.append(sub)
+            folded.append(_CONFUSABLES.get(sub, sub))
             index_map.append(index)
     return "".join(folded), index_map
 

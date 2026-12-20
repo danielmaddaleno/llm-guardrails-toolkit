@@ -198,6 +198,14 @@ class TestInvisibleCharacterEvasion:
         text = f"ref 4111-1111-1111-111{chr(0x200B)}2 here"
         assert redactor.validate(text) == text
 
+    def test_email_with_a_homoglyph_in_the_local_part_is_redacted(self, redactor):
+        # "john" written with a Greek omicron for the o. The fold maps it to
+        # ASCII so the email matches, and the span maps back to the original,
+        # so the homoglyph is masked with the value rather than left dangling.
+        result = redactor.validate(f"write j{chr(0x03BF)}hn@example.com now")
+        assert result == "write [EMAIL] now"
+        assert chr(0x03BF) not in result
+
 
 class TestEmailScanCost:
     """The email rule must stay linear on hostile input."""

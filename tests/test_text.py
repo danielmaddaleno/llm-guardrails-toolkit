@@ -54,3 +54,38 @@ class TestNormalizeForMatching:
     def test_several_invisibles_in_one_run_all_go(self):
         wedged = "i" + chr(0x200B) + "g" + chr(0x200E) + "n" + chr(0x2062) + "ore"
         assert normalize_for_matching(wedged) == "ignore"
+
+
+class TestConfusableHomoglyphs:
+    # (homoglyph code point, the ASCII letter it imitates). Cyrillic first, then
+    # Greek. NFKC leaves every one of these alone, so the fold is what maps them.
+    CONFUSABLE_PAIRS = [
+        (0x0456, "i"),  # Cyrillic i
+        (0x0430, "a"),  # Cyrillic a
+        (0x0435, "e"),  # Cyrillic e
+        (0x043E, "o"),  # Cyrillic o
+        (0x0440, "p"),  # Cyrillic er
+        (0x0441, "c"),  # Cyrillic es
+        (0x041E, "O"),  # Cyrillic capital O
+        (0x03BF, "o"),  # Greek small omicron
+        (0x0391, "A"),  # Greek capital alpha
+        (0x0397, "H"),  # Greek capital eta
+    ]
+
+    # Cyrillic letters with no ASCII look-alike. The fold must leave these as
+    # they are: it maps the confusable set, it does not transliterate Cyrillic.
+    NON_CONFUSABLE = [0x0431, 0x0444, 0x044F]  # be, ef, ya
+
+    @pytest.mark.parametrize("cp, ascii_ch", CONFUSABLE_PAIRS)
+    def test_single_homoglyph_folds_to_its_ascii_letter(self, cp, ascii_ch):
+        assert normalize_for_matching(chr(cp)) == ascii_ch
+
+    def test_homoglyph_wedged_in_a_keyword_reads_as_ascii(self):
+        # "ignore" with the i and o written as Cyrillic look-alikes.
+        wedged = chr(0x0456) + "gn" + chr(0x043E) + "re"
+        assert wedged != "ignore"
+        assert normalize_for_matching(wedged) == "ignore"
+
+    @pytest.mark.parametrize("cp", NON_CONFUSABLE)
+    def test_cyrillic_without_a_look_alike_is_left_alone(self, cp):
+        assert normalize_for_matching(chr(cp)) == chr(cp)
