@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from guardrails.pipeline import GuardrailViolation
+from guardrails.pipeline import GuardrailsPipeline, GuardrailViolation
 from guardrails.validators.secrets import SecretsDetector
 
 
@@ -155,3 +155,82 @@ class TestSecretsDetector:
         token = _make_jwt()
         evaded = token[:6] + "\u200b" + token[6:]
         assert "jwt" in detector.detect(f"Bearer {evaded}")
+
+
+class TestSecretRedaction:
+    """redact=True masks each secret in place instead of blocking the text."""
+
+    def test_defaults_to_blocking_not_redacting(self):
+        # The guard stays a hard block unless redaction is asked for, so an
+        # existing pipeline keeps dropping text that carries a key.
+        assert SecretsDetector().redact is False
+
+    def test_redacts_aws_key_and_keeps_the_rest(self):
+        detector = SecretsDetector(redact=True)
+        result = detector.validate("the deploy key is AKIAIOSFODNN7EXAMPLE, use it")
+        assert "AKIAIOSFODNN7EXAMPLE" not in result
+        assert "[REDACTED_SECRET]" in result
+        assert result == "the deploy key is [REDACTED_SECRET], use it"
+
+    def test_label_template_names_the_secret_kind(self):
+        detector = SecretsDetector(redact=True, mask="[{label}]")
+        result = detector.validate("key AKIAIOSFODNN7EXAMPLE here")
+        assert result == "key [aws_access_key_id] here"
+
+    def test_redacts_several_distinct_secrets(self):
+        detector = SecretsDetector(redact=True)
+        token = "ghp_" + "a" * 36
+        result = detector.validate(f"aws AKIAIOSFODNN7EXAMPLE and gh {token}")
+        assert "AKIAIOSFODNN7EXAMPLE" not in result
+        assert token not in result
+        assert result.count("[REDACTED_SECRET]") == 2
+
+    def test_redacts_a_jwt_confirmed_by_its_header(self):
+        detector = SecretsDetector(redact=True)
+        token = _make_jwt()
+        result = detector.validate(f"session {token} attached")
+        assert token not in result
+        assert result == "session [REDACTED_SECRET] attached"
+
+    def test_dotted_base64_that_is_not_a_jwt_is_left_alone(self):
+        # The confirmer still gates redaction, so arbitrary dotted base64 that
+        # only looks like a token is not masked.
+        detector = SecretsDetector(redact=True)
+        text = "value eyJxxxx.payloadpart.signaturepart stays"
+        assert detector.validate(text) == text
+
+    def test_clean_text_passes_through_unchanged(self):
+        detector = SecretsDetector(redact=True)
+        text = "The quarterly report is ready for review."
+        assert detector.validate(text) == text
+
+    def test_redaction_never_raises_even_over_threshold(self):
+        # threshold governs blocking; in redact mode every secret is masked
+        # regardless, so a high threshold does not leave one in the text.
+        detector = SecretsDetector(redact=True, threshold=5)
+        result = detector.validate("only AKIAIOSFODNN7EXAMPLE here")
+        assert "AKIAIOSFODNN7EXAMPLE" not in result
+        assert "[REDACTED_SECRET]" in result
+
+    def test_evaded_key_is_masked_over_its_original_span(self):
+        # A zero-width space splits the key for a literal match; folding finds
+        # it, and the span maps back so the wedge is masked with the value
+        # rather than left dangling next to the mask.
+        detector = SecretsDetector(redact=True)
+        evaded = "key AKIA\u200bIOSFODNN7EXAMPLE now"
+        result = detector.validate(evaded)
+        assert "\u200b" not in result
+        assert "IOSFODNN7EXAMPLE" not in result
+        assert result == "key [REDACTED_SECRET] now"
+
+    def test_works_as_an_output_guard_in_a_pipeline(self):
+        # The point of redaction: an output guard hands back a usable answer
+        # with the key scrubbed instead of blocking the whole response.
+        pipeline = GuardrailsPipeline(output_guards=[SecretsDetector(redact=True)])
+        out = pipeline.validate_output("your key is AKIAIOSFODNN7EXAMPLE, keep it safe")
+        assert "AKIAIOSFODNN7EXAMPLE" not in out
+        assert "[REDACTED_SECRET]" in out
+
+        result = pipeline.validate_output_full("your key is AKIAIOSFODNN7EXAMPLE, keep it safe")
+        assert result.is_safe
+        assert "AKIAIOSFODNN7EXAMPLE" not in result.processed_text

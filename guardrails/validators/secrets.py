@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any, Callable
 
-from guardrails._text import normalize_for_matching
+from guardrails._text import keep_leftmost_longest, mask_spans, normalize_with_map
 from guardrails.pipeline import BaseValidator, GuardrailViolation
 
 
@@ -45,6 +45,13 @@ class SecretsDetector(BaseValidator):
 
     The matched value is never echoed back in the violation message, so the
     guard does not turn into a second place the secret leaks.
+
+    By default the guard blocks, which on the output side means dropping the
+    whole response when a key rides along in it. ``redact=True`` masks each
+    secret in place and returns the rest instead, the same trade the PII
+    redactor makes: hand back a usable answer with the credential scrubbed
+    rather than nothing at all. The mask never carries the secret, so a redacted
+    response is safe to pass on.
     """
 
     # Patterns are case-sensitive on purpose: real credential formats have fixed
@@ -81,13 +88,29 @@ class SecretsDetector(BaseValidator):
         self,
         extra_patterns: dict[str, str] | None = None,
         threshold: int = 1,
+        redact: bool = False,
+        mask: str = "[REDACTED_SECRET]",
     ):
         patterns = {**self.DEFAULT_PATTERNS, **(extra_patterns or {})}
         self.threshold = self._require_min_threshold(threshold)
+        self.redact = redact
+        self.mask = mask
         self._compiled: dict[str, re.Pattern] = {name: re.compile(p) for name, p in patterns.items()}
 
     def validate(self, text: str) -> str:
-        """Raise if the text carries at least ``threshold`` kinds of secret."""
+        """Mask the secrets when ``redact`` is set, otherwise block on them.
+
+        With ``redact=True`` every secret is masked regardless of ``threshold``,
+        since leaving one through defeats the point, and the scrubbed text is
+        returned. Otherwise the guard raises once the text carries at least
+        ``threshold`` kinds of secret.
+        """
+        if self.redact:
+            spans = keep_leftmost_longest(self._find_spans(text))
+            # A ``{label}`` field in the mask names the secret kind; a plain
+            # mask ignores the type. Either way the value itself never appears.
+            return mask_spans(text, spans, self.mask)
+
         found = self.detect(text)
         if len(found) >= self.threshold:
             raise GuardrailViolation(
@@ -113,11 +136,31 @@ class SecretsDetector(BaseValidator):
         it, so an invalid look-alike early in the text does not mask a real
         token later on.
         """
-        normalized = normalize_for_matching(text)
-        return [name for name, pattern in self._compiled.items() if self._present(name, pattern, normalized)]
+        present = {span["type"] for span in self._find_spans(text)}
+        return [name for name in self._compiled if name in present]
 
-    def _present(self, name: str, pattern: re.Pattern, normalized: str) -> bool:
-        confirm = self.CONFIRMERS.get(name)
-        if confirm is None:
-            return pattern.search(normalized) is not None
-        return any(confirm(match.group()) for match in pattern.finditer(normalized))
+    def _find_spans(self, text: str) -> list[dict]:
+        """Locate each confirmed secret as a span in the original text.
+
+        Matching is done on the normalized copy so an evaded key is still found;
+        the index map carries each span back to the raw text, so a value split
+        by an invisible character is masked over its original characters rather
+        than the folded ones. Matches that fail their confirmer (a JWT whose
+        header is not real JSON) are dropped, the way the PII redactor drops a
+        16-digit string that fails the Luhn check.
+        """
+        normalized, orig_pos = normalize_with_map(text)
+        spans: list[dict] = []
+        for name, pattern in self._compiled.items():
+            confirm = self.CONFIRMERS.get(name)
+            for match in pattern.finditer(normalized):
+                if confirm is not None and not confirm(match.group()):
+                    continue
+                spans.append(
+                    {
+                        "type": name,
+                        "start": orig_pos[match.start()],
+                        "end": orig_pos[match.end() - 1] + 1,
+                    }
+                )
+        return spans

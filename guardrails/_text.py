@@ -1,4 +1,4 @@
-"""Text normalization shared by the pattern and keyword detectors."""
+"""Text normalization and span redaction shared by the detectors."""
 
 from __future__ import annotations
 
@@ -130,3 +130,43 @@ def normalize_for_matching(text: str) -> str:
     dropped here; the original text is still passed on unchanged.
     """
     return normalize_with_map(text)[0]
+
+
+def keep_leftmost_longest(spans: list[dict]) -> list[dict]:
+    """Reduce overlapping spans to a non-overlapping set, sorted by position.
+
+    Each span is a mapping with integer ``start`` and ``end`` keys. When two
+    overlap, the one that starts earlier wins, and on a tie the longer span
+    does, so a short rule never carves up a longer match it sits inside (an SSN
+    rule splitting a credit-card number, say). The result is ordered by
+    ``start``, ready to stitch into text.
+    """
+    ordered = sorted(spans, key=lambda s: (s["start"], -(s["end"] - s["start"])))
+    kept: list[dict] = []
+    last_end = -1
+    for span in ordered:
+        if span["start"] >= last_end:
+            kept.append(span)
+            last_end = span["end"]
+    return kept
+
+
+def mask_spans(text: str, spans: list[dict], template: str) -> str:
+    """Replace each span in *text* with its label, leaving the rest untouched.
+
+    ``spans`` must be non-overlapping and ordered by ``start`` (run them through
+    :func:`keep_leftmost_longest` first). Each span carries a ``type`` that fills
+    the ``{label}`` field of *template*; a template with no field is used as a
+    fixed mask. Spans index the original *text*, so a value an attacker split
+    with an invisible character is covered together with the character that hid
+    it, rather than leaving the character dangling next to the mask.
+    """
+    out: list[str] = []
+    cursor = 0
+    for span in spans:
+        start, end = span["start"], span["end"]
+        out.append(text[cursor:start])
+        out.append(template.format(label=span["type"]))
+        cursor = end
+    out.append(text[cursor:])
+    return "".join(out)

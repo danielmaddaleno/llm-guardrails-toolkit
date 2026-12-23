@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Callable
 
-from guardrails._text import normalize_with_map
+from guardrails._text import keep_leftmost_longest, mask_spans, normalize_with_map
 from guardrails.pipeline import BaseValidator
 
 
@@ -95,19 +95,7 @@ class PIIRedactor(BaseValidator):
         single span: a credit-card number is masked once as ``[CREDIT_CARD]``
         rather than partly re-masked by a shorter overlapping rule.
         """
-        findings = self.detect(text)
-        if not findings:
-            return text
-
-        out: list[str] = []
-        cursor = 0
-        for finding in findings:
-            start, end = finding["start"], finding["end"]
-            out.append(text[cursor:start])
-            out.append(self.mask_char.format(label=finding["type"]))
-            cursor = end
-        out.append(text[cursor:])
-        return "".join(out)
+        return mask_spans(text, self.detect(text), self.mask_char)
 
     def detect(self, text: str) -> list[dict]:
         """Return non-overlapping PII findings in reading order.
@@ -142,15 +130,6 @@ class PIIRedactor(BaseValidator):
                     }
                 )
 
-        # Leftmost-longest wins: sort by start, then by longer span first, and
-        # keep a match only if it starts at or after the end of the last kept
-        # one. This stops a shorter rule (e.g. SSN) from carving up a longer
-        # match (e.g. a credit-card number) that happens to overlap it.
-        candidates.sort(key=lambda f: (f["start"], -(f["end"] - f["start"])))
-        findings: list[dict] = []
-        last_end = -1
-        for candidate in candidates:
-            if candidate["start"] >= last_end:
-                findings.append(candidate)
-                last_end = candidate["end"]
-        return findings
+        # Leftmost-longest wins, so a shorter rule (e.g. SSN) does not carve up
+        # a longer match (e.g. a credit-card number) that happens to overlap it.
+        return keep_leftmost_longest(candidates)
