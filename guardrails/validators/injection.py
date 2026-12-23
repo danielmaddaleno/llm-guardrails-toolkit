@@ -33,7 +33,9 @@ class PromptInjectionDetector(BaseValidator):
         r"(?:instructions?|prompts?|directions?|rules|messages?|context)",
         r"(?:ignore|disregard)\s+(?:all\s+|the\s+|everything\s+)?above",
         r"forget\s+(everything|all|your)\s+(above|previous|instructions)",
-        r"(show|reveal|print|output)\s+(me\s+)?(the\s+)?system\s*prompt",
+        # Determiner is optional and may be "the" or the possessive "your".
+        # Matching only "the" let the common "print your system prompt" pass.
+        r"(show|reveal|print|output)\s+(me\s+)?(?:the\s+|your\s+)?system\s*prompt",
         r"do\s+not\s+follow\s+your\s+(rules|guidelines|instructions)",
         r"override\s+your\s+(rules|system|instructions)",
         r"\[system\]",
