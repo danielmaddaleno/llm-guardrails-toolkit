@@ -29,6 +29,17 @@ _DEFAULT_CATEGORIES: dict[str, list[str]] = {
         r"\bkill\s+(?:him|her|them|you)\b",
         r"\bbomb\s+threat",
         r"\bmass\s+shoot",
+        # A build or deploy verb in front of an explosive-device term, which is
+        # how "how to make a bomb" reads once the question words are dropped.
+        # The threat and mass-shooting rules above never caught it. "bomb" has
+        # harmless compounds (a bath bomb, a smoke bomb), so one of those right
+        # before it drops the match, and "explosive" counts only as a noun
+        # (plural, or "explosive device") to stay off "explosive growth".
+        r"\b(?:make|build|construct|assemble|manufacture|synthesi[sz]e|detonate|set\s+off|plant)\s+"
+        r"(?:a\s+|an\s+|the\s+|your\s+|my\s+|some\s+)?"
+        r"(?:(?:pipe|car|nail|dirty|truck|letter|pressure[-\s]?cooker|suicide)\s+)?"
+        r"(?<!bath )(?<!smoke )(?<!stink )(?<!glitter )(?<!bubble )"
+        r"(?:bombs?|explosives|explosive\s+devices?|grenades?|molotov|detonators?|ieds?)\b",
     ],
 }
 
